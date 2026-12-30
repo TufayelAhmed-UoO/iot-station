@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IoT Station</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#ffffff; --text:#1d2733; --muted:#6b7785; --blue:#2b7bb9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--blue); color:#fff; padding:16px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; font-size:13px; opacity:.9; }
+  main { padding:12px; max-width:720px; margin:0 auto; }
+  .state { border-radius:14px; padding:16px; color:#fff; text-align:center; font-size:22px; font-weight:700; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .card { background:var(--card); border-radius:12px; padding:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .label { font-size:12px; color:var(--muted); }
+  .value { font-size:22px; font-weight:600; margin-top:4px; }
+  .unit { font-size:13px; color:var(--muted); font-weight:400; }
+  .block { margin-top:10px; }
+  svg { width:100%; height:auto; display:block; margin-top:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:6px; }
+  th, td { padding:6px 4px; border-bottom:1px solid #e5e9ee; text-align:left; }
+  label { font-size:13px; color:var(--muted); }
+  input { width:100%; padding:8px; margin-top:4px; border:1px solid #cfd6de; border-radius:8px; font-size:15px; }
+  .note { font-size:12px; color:var(--muted); margin-top:6px; }
+  .err { background:#fdecec; color:#8a1f1f; padding:10px; border-radius:10px; margin-top:12px; display:none; font-size:14px; }
+  footer { text-align:center; font-size:12px; color:var(--muted); padding:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>IoT Station</h1>
+  <p>BMP280 temperature and pressure · Raspberry Pi Pico W · University of Oulu IoT course</p>
+</header>
+
+<main>
+  <div id="stateBox" class="state" style="background:#8a94a0">Loading…</div>
+  <div id="err" class="err"></div>
+
+  <div class="grid">
+    <div class="card"><div class="label">Temperature (average)</div><div class="value"><span id="temp">--</span> <span class="unit">°C</span></div></div>
+    <div class="card"><div class="label">Pressure</div><div class="value"><span id="press">--</span> <span class="unit">hPa</span></div></div>
+    <div class="card"><div class="label">Estimated altitude</div><div class="value"><span id="alt">--</span> <span class="unit">m</span></div></div>
+    <div class="card"><div class="label">Air density (dry air)</div><div class="value"><span id="dens">--</span> <span class="unit">kg/m³</span></div></div>
+    <div class="card"><div class="label">Speed of sound</div><div class="value"><span id="snd">--</span> <span class="unit">m/s</span></div></div>
+    <div class="card"><div class="label">Last entry</div><div class="value" style="font-size:15px" id="upd">--</div></div>
+  </div>
+
+  <div class="card block">
+    <div class="label">Average temperature, last <span id="n">0</span> readings</div>
+    <svg id="chart" viewBox="0 0 600 180"></svg>
+  </div>
+
+  <div class="card block">
+    <label for="p0">Sea-level pressure for altitude (hPa)</label>
+    <input id="p0" type="number" step="0.1" value="1013.25">
+    <div class="note">Altitude is approximate. Enter the current sea-level pressure from a weather service for a better estimate.</div>
+  </div>
+
+  <div class="card block">
+    <div class="label">Recent readings</div>
+    <table>
+      <thead><tr><th>Time</th><th>Temp °C</th><th>Pressure hPa</th><th>State</th><th>Seq</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+
+<footer>Updates every 30 seconds · Data: ThingSpeak public channel 3629720</footer>
+
+<script>
+  const CHANNEL_ID = "3629720";
+  const RESULTS = 60;
+  const REFRESH_MS = 30000;
+  const STATE_NAMES = ["OK", "WARNING", "ALARM", "FAULT"];
+  const STATE_COLORS = ["#2e9e5b", "#e0a100", "#d64545", "#7a4fc7"];
+  const FEED_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=${RESULTS}`;
+
+  let rows = [];
+
+  const $ = id => document.getElementById(id);
+
+  // Formulas
+  function altitudeM(p, p0) { return 44330 * (1 - Math.pow(p / p0, 0.1903)); }
+  function airDensity(p, t) { return (p * 100) / (287.05 * (t + 273.15)); }
+  function soundSpeed(t) { return 331.3 + 0.606 * t; }
+  function show(x, d) { return Number.isFinite(x) ? x.toFixed(d) : "--"; }
+
+  // Field mapping: field2 = pressure, field3 = average temperature,
+  // field4 = state (0 OK, 1 WARNING, 2 ALARM, 3 FAULT), field5 = sequence
+  function parseFeeds(data) {
+    return (data.feeds || [])
+      .map(f => ({
+        time: new Date(f.created_at),
+        temp: parseFloat(f.field3),
+        press: parseFloat(f.field2),
+        state: parseInt(f.field4, 10),
+        seq: parseInt(f.field5, 10)
+      }))
+      .filter(r => Number.isFinite(r.temp) && Number.isFinite(r.press));
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(FEED_URL, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      rows = parseFeeds(data);
+      if (rows.length === 0) throw new Error("no readings yet");
+      $("err").style.display = "none";
+      render();
+    } catch (e) {
+      $("err").textContent = "Could not load data (" + e.message + "). Make sure the channel is set to Public in ThingSpeak > Sharing.";
+      $("err").style.display = "block";
+    }
+  }
+
+  function render() {
+    const last = rows[rows.length - 1];
+    const p0 = parseFloat($("p0").value) || 1013.25;
+
+    $("temp").textContent = show(last.temp, 2);
+    $("press").textContent = show(last.press, 1);
+    $("alt").textContent = show(altitudeM(last.press, p0), 0);
+    $("dens").textContent = show(airDensity(last.press, last.temp), 3);
+    $("snd").textContent = show(soundSpeed(last.temp), 1);
+    $("upd").textContent = last.time.toLocaleString();
+    $("n").textContent = rows.length;
+
+    const box = $("stateBox");
+    box.style.background = STATE_COLORS[last.state] || "#8a94a0";
+    box.textContent = "State: " + (STATE_NAMES[last.state] || "unknown");
+
+    drawChart();
+    drawTable();
+  }
+
+  function drawChart() {
+    const W = 600, H = 180, pad = 28;
+    const temps = rows.map(r => r.temp);
+    let min = Math.min(...temps), max = Math.max(...temps);
+    if (max - min < 0.5) { min -= 0.25; max += 0.25; }
+    const n = rows.length;
+    const pts = rows.map((r, i) => {
+      const x = n === 1 ? pad : pad + i * (W - 2 * pad) / (n - 1);
+      const y = H - pad - (r.temp - min) * (H - 2 * pad) / (max - min);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+    $("chart").innerHTML =
+      `<line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#ccd3db"/>` +
+      `<text x="4" y="${pad}" font-size="13" fill="#6b7785">${max.toFixed(2)} °C</text>` +
+      `<text x="4" y="${H - pad}" font-size="13" fill="#6b7785">${min.toFixed(2)} °C</text>` +
+      `<polyline points="${pts}" fill="none" stroke="#2b7bb9" stroke-width="2.5"/>`;
+  }
+
+  function drawTable() {
+    $("rows").innerHTML = rows.slice(-10).reverse().map(r =>
+      `<tr>` +
+      `<td>${r.time.toLocaleTimeString()}</td>` +
+      `<td>${r.temp.toFixed(2)}</td>` +
+      `<td>${r.press.toFixed(1)}</td>` +
+      `<td>${STATE_NAMES[r.state] || "-"}</td>` +
+      `<td>${Number.isFinite(r.seq) ? r.seq : "-"}</td>` +
+      `</tr>`
+    ).join("");
+  }
+
+  $("p0").addEventListener("change", () => { if (rows.length) render(); });
+
+  load();
+  setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
