@@ -3,174 +3,666 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IoT Station</title>
+<title>IoT Station: temperature and pressure</title>
+<meta name="description" content="Live temperature, pressure and derived values from a Raspberry Pi Pico W with a BMP280 sensor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
-  :root { --bg:#f4f6f8; --card:#ffffff; --text:#1d2733; --muted:#6b7785; --blue:#2b7bb9; }
+  :root {
+    color-scheme: light;
+    --page: #F5F7F6;
+    --surface: #FFFFFF;
+    --ink: #17231F;
+    --ink-2: #3E4C47;
+    --muted: #5F6D68;
+    --hair: #D9E0DC;
+    --line: #2D5E86;
+    --ok: #1F7A57;
+    --warn: #9A5B00;
+    --alarm: #B3261E;
+    --fault: #55606A;
+    --zone-ok: #CFEBDC;
+    --zone-warn: #F5E0AE;
+    --zone-alarm: #F2C4BE;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  header { background:var(--blue); color:#fff; padding:16px; }
-  header h1 { margin:0; font-size:20px; }
-  header p { margin:4px 0 0; font-size:13px; opacity:.9; }
-  main { padding:12px; max-width:720px; margin:0 auto; }
-  .state { border-radius:14px; padding:16px; color:#fff; text-align:center; font-size:22px; font-weight:700; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
-  .card { background:var(--card); border-radius:12px; padding:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
-  .label { font-size:12px; color:var(--muted); }
-  .value { font-size:22px; font-weight:600; margin-top:4px; }
-  .unit { font-size:13px; color:var(--muted); font-weight:400; }
-  .block { margin-top:10px; }
-  svg { width:100%; height:auto; display:block; margin-top:6px; }
-  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:6px; }
-  th, td { padding:6px 4px; border-bottom:1px solid #e5e9ee; text-align:left; }
-  label { font-size:13px; color:var(--muted); }
-  input { width:100%; padding:8px; margin-top:4px; border:1px solid #cfd6de; border-radius:8px; font-size:15px; }
-  .note { font-size:12px; color:var(--muted); margin-top:6px; }
-  .err { background:#fdecec; color:#8a1f1f; padding:10px; border-radius:10px; margin-top:12px; display:none; font-size:14px; }
-  footer { text-align:center; font-size:12px; color:var(--muted); padding:12px; }
+  html { background: var(--page); }
+  body { margin: 0; font-family: var(--sans); font-size: 15px; line-height: 1.55; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  h1, h2, p, ul { margin: 0; }
+  [hidden] { display: none !important; }
+  a { color: var(--ink-2); text-underline-offset: 3px; }
+  a:focus-visible, input:focus-visible { outline: 2px solid var(--line); outline-offset: 2px; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  @media (min-width: 720px) { .wrap { padding: 0 32px; } }
+  .muted { color: var(--muted); }
+  .r { text-align: right; }
+
+  /* header */
+  .site { background: var(--surface); border-bottom: 1px solid var(--hair); }
+  .site .wrap { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; padding-top: 22px; padding-bottom: 20px; }
+  .site h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+  .site .sub { margin-top: 4px; font-size: 14px; color: var(--muted); }
+  .live { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--hair); }
+  .live.on { color: var(--ok); }
+  .live.on::before { background: var(--ok); }
+
+  main { padding-top: 28px; }
+  .alert { margin-bottom: 20px; padding: 12px 16px; border: 1px solid #E6C57F; border-radius: 6px; background: #FFF8E8; font-size: 14px; color: #5C3A00; }
+
+  /* hero: state, scale, average */
+  .hero { --tone: var(--ink-2); padding: 28px 28px 22px; background: var(--surface); border: 1px solid var(--hair); border-radius: 8px; }
+  .hero[data-state="ok"] { --tone: var(--ok); }
+  .hero[data-state="warn"] { --tone: var(--warn); }
+  .hero[data-state="alarm"] { --tone: var(--alarm); }
+  .hero[data-state="fault"] { --tone: var(--fault); }
+  .hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 20px 32px; }
+  .state { display: flex; align-items: center; gap: 14px; color: var(--tone); }
+  .state-icon { display: block; width: 32px; height: 32px; flex: none; }
+  .state-icon:empty { display: none; }
+  .state-icon svg { display: block; width: 32px; height: 32px; }
+  .state h2 { font-size: 48px; line-height: 1; font-weight: 600; letter-spacing: -0.02em; }
+  .state-text { margin-top: 12px; max-width: 46ch; color: var(--ink-2); }
+  .reading { text-align: right; }
+  .reading .temp { font-size: 40px; line-height: 1; font-weight: 500; letter-spacing: -0.015em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .reading .temp small { margin-left: 4px; font-size: 20px; font-weight: 400; color: var(--ink-2); }
+  .reading .note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+
+  .gauge { position: relative; margin-top: 32px; }
+  .rail { position: relative; height: 10px; }
+  .seg { position: absolute; top: 0; height: 10px; border-radius: 2px; }
+  .seg.ok { background: var(--zone-ok); }
+  .seg.warn { background: var(--zone-warn); }
+  .seg.alarm { background: var(--zone-alarm); }
+  .marker { position: absolute; top: -7px; height: 24px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); transition: left .6s ease; }
+  .ticks { position: relative; height: 18px; margin-top: 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+  .meta { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--hair); font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meta span { color: var(--ink-2); }
+  @media (prefers-reduced-motion: reduce) { .marker { transition: none; } }
+
+  /* measurement strip */
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 16px; background: var(--hair); border: 1px solid var(--hair); border-radius: 8px; overflow: hidden; }
+  .kpi { min-width: 0; padding: 16px 18px 18px; background: var(--surface); }
+  .kpi .k { font-size: 13px; color: var(--muted); }
+  .kpi .v { margin-top: 4px; font-size: 26px; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .kpi .v small { margin-left: 4px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+  @media (min-width: 720px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+  /* sections */
+  .section { margin-top: 48px; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin-bottom: 14px; }
+  .section-head h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.005em; }
+  .section-head p { font-size: 14px; color: var(--muted); }
+  .empty { padding: 72px 0; text-align: center; font-size: 14px; color: var(--muted); }
+
+  /* chart */
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+  .chart .ax { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .grid-line { stroke: var(--ink); stroke-opacity: .08; stroke-width: 1; }
+  .band { fill-opacity: .55; }
+  .band.ok { fill: var(--zone-ok); }
+  .band.warn { fill: var(--zone-warn); }
+  .band.alarm { fill: var(--zone-alarm); }
+  .edge { fill: none; stroke-width: 1; stroke-dasharray: 4 4; stroke-opacity: .7; }
+  .edge.warn { stroke: var(--warn); }
+  .edge.alarm { stroke: var(--alarm); }
+  .series { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .last-dot { fill: var(--line); stroke: var(--surface); stroke-width: 2; }
+  .cross { stroke: var(--ink); stroke-opacity: .35; stroke-width: 1; }
+  .hov { fill: var(--surface); stroke: var(--line); stroke-width: 2; }
+  .stats { margin-top: 12px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tip { position: absolute; transform: translate(-50%, calc(-100% - 14px)); padding: 6px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; line-height: 1.4; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+
+  /* lower sections */
+  .lower { display: grid; gap: 48px; margin-top: 48px; }
+  .lower > * { min-width: 0; }
+  @media (min-width: 900px) { .lower { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 56px; } }
+
+  /* table */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { padding: 0 16px 10px 0; font-size: 13px; font-weight: 500; color: var(--muted); text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ink-2); }
+  td { padding: 11px 16px 11px 0; white-space: nowrap; border-bottom: 1px solid var(--hair); }
+  th.r, td.r { text-align: right; }
+  .ic-sm { display: inline-block; width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
+  .ic-sm svg { display: block; width: 16px; height: 16px; }
+  .tone-ok { color: var(--ok); }
+  .tone-warn { color: var(--warn); }
+  .tone-alarm { color: var(--alarm); }
+  .tone-fault { color: var(--fault); }
+
+  /* aside */
+  .aside { display: grid; gap: 40px; align-content: start; }
+  .aside h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.005em; }
+  .field label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
+  .field input { width: 100%; padding: 10px 12px; font: inherit; font-size: 18px; font-variant-numeric: tabular-nums; color: var(--ink); background: var(--surface); border: 1px solid #A7B4AF; border-radius: 6px; }
+  .hint { margin-top: 8px; min-height: 1.2em; font-size: 13px; color: var(--muted); }
+  .hint.err { color: var(--alarm); }
+  .thresholds { list-style: none; margin-top: 14px; padding: 0; border-top: 1px solid var(--ink-2); }
+  .thresholds li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); }
+  .thresholds .ic { display: block; width: 20px; height: 20px; margin-top: 2px; }
+  .thresholds .ic svg { display: block; width: 20px; height: 20px; }
+  .thresholds strong { display: block; font-weight: 500; }
+  .thresholds span { font-size: 14px; color: var(--ink-2); }
+  .note { margin-top: 14px; font-size: 13px; color: var(--muted); }
+
+  /* footer */
+  footer.wrap { margin-top: 64px; padding-bottom: 40px; }
+  .foot { display: flex; flex-wrap: wrap; gap: 6px 28px; padding-top: 20px; border-top: 1px solid var(--hair); font-size: 13px; color: var(--muted); }
+  .foot p { margin: 0; }
+
+  @media (max-width: 560px) {
+    .hide-sm { display: none; }
+    .hero { padding: 22px 20px 18px; }
+    .state h2 { font-size: 40px; }
+    .reading { text-align: left; }
+    .reading .temp { font-size: 34px; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>IoT Station</h1>
-  <p>BMP280 temperature and pressure · Raspberry Pi Pico W · University of Oulu IoT course</p>
+
+<header class="site">
+  <div class="wrap">
+    <div>
+      <h1>IoT Station</h1>
+      <p class="sub">Temperature and pressure from a BMP280 sensor on a Raspberry Pi Pico W</p>
+    </div>
+    <p class="live" id="live" role="status">Connecting</p>
+  </div>
 </header>
 
-<main>
-  <div id="stateBox" class="state" style="background:#8a94a0">Loading…</div>
-  <div id="err" class="err"></div>
+<main class="wrap">
+  <div class="alert" id="alert" role="alert" hidden></div>
 
-  <div class="grid">
-    <div class="card"><div class="label">Temperature (average)</div><div class="value"><span id="temp">--</span> <span class="unit">°C</span></div></div>
-    <div class="card"><div class="label">Pressure</div><div class="value"><span id="press">--</span> <span class="unit">hPa</span></div></div>
-    <div class="card"><div class="label">Estimated altitude</div><div class="value"><span id="alt">--</span> <span class="unit">m</span></div></div>
-    <div class="card"><div class="label">Air density (dry air)</div><div class="value"><span id="dens">--</span> <span class="unit">kg/m³</span></div></div>
-    <div class="card"><div class="label">Speed of sound</div><div class="value"><span id="snd">--</span> <span class="unit">m/s</span></div></div>
-    <div class="card"><div class="label">Last entry</div><div class="value" style="font-size:15px" id="upd">--</div></div>
-  </div>
+  <section class="hero" id="hero" data-state="" aria-labelledby="stateName">
+    <div class="hero-top">
+      <div>
+        <div class="state">
+          <span class="state-icon" id="stateIcon" aria-hidden="true"></span>
+          <h2 id="stateName">Loading</h2>
+        </div>
+        <p class="state-text" id="stateText">Reading the latest entries from ThingSpeak.</p>
+      </div>
+      <div class="reading">
+        <p class="temp"><span id="tAvg">–</span><small>°C</small></p>
+        <p class="note">5-sample average</p>
+      </div>
+    </div>
 
-  <div class="card block">
-    <div class="label">Average temperature, last <span id="n">0</span> readings</div>
-    <svg id="chart" viewBox="0 0 600 180"></svg>
-  </div>
+    <div class="gauge" aria-hidden="true">
+      <div class="rail" id="rail"></div>
+      <div class="marker" id="marker" hidden></div>
+      <div class="ticks" id="ticks"></div>
+    </div>
 
-  <div class="card block">
-    <label for="p0">Sea-level pressure for altitude (hPa)</label>
-    <input id="p0" type="number" step="0.1" value="1013.25">
-    <div class="note">Altitude is approximate. Enter the current sea-level pressure from a weather service for a better estimate.</div>
-  </div>
+    <p class="meta">Last entry <span id="lastEntry">–</span> <span id="lastAgo"></span></p>
+  </section>
 
-  <div class="card block">
-    <div class="label">Recent readings</div>
-    <table>
-      <thead><tr><th>Time</th><th>Temp °C</th><th>Pressure hPa</th><th>State</th><th>Seq</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
+  <section class="kpis" aria-label="Derived measurements">
+    <div class="kpi"><p class="k">Pressure</p><p class="v"><span id="pVal">–</span><small>hPa</small></p></div>
+    <div class="kpi"><p class="k">Altitude, estimated</p><p class="v"><span id="altVal">–</span><small>m</small></p></div>
+    <div class="kpi"><p class="k">Air density, dry air</p><p class="v"><span id="rhoVal">–</span><small>kg/m³</small></p></div>
+    <div class="kpi"><p class="k">Speed of sound, dry air</p><p class="v"><span id="cVal">–</span><small>m/s</small></p></div>
+  </section>
+
+  <section class="section" aria-labelledby="chartTitle">
+    <div class="section-head">
+      <h2 id="chartTitle">Average temperature</h2>
+      <p id="chartRange"></p>
+    </div>
+    <div class="chart" id="chart"><p class="empty">Loading chart…</p></div>
+    <p class="stats" id="chartStats"></p>
+  </section>
+
+  <div class="lower">
+    <section aria-labelledby="tableTitle">
+      <div class="section-head">
+        <h2 id="tableTitle">Recent readings</h2>
+        <p>Newest first</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col" class="r">Average (°C)</th>
+              <th scope="col" class="r">Pressure (hPa)</th>
+              <th scope="col">State</th>
+              <th scope="col" class="r hide-sm">Seq</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="aside" aria-label="Settings and thresholds">
+      <div class="field">
+        <label for="p0">Sea-level pressure (hPa)</label>
+        <input id="p0" type="text" inputmode="decimal" autocomplete="off" value="1013.25" aria-describedby="p0Hint">
+        <p class="hint" id="p0Hint">Used only for the altitude estimate. Enter the current value from a weather service.</p>
+      </div>
+
+      <div>
+        <h2>Thresholds</h2>
+        <ul class="thresholds">
+          <li><span class="ic tone-ok" data-icon="ok"></span><div><strong>OK</strong><span>Above 16 °C and below 25 °C</span></div></li>
+          <li><span class="ic tone-warn" data-icon="warn"></span><div><strong>Warning</strong><span>16 °C or below, or 25 °C or above, unless an alarm limit applies</span></div></li>
+          <li><span class="ic tone-alarm" data-icon="alarm"></span><div><strong>Alarm</strong><span>10 °C or below, or 30 °C or above</span></div></li>
+          <li><span class="ic tone-fault" data-icon="fault"></span><div><strong>Fault</strong><span>Three invalid readings in a row</span></div></li>
+        </ul>
+        <p class="note">The state uses the 5-sample average. A new state needs three matching readings in a row. Leaving Warning or Alarm needs a 1 °C margin, so the state can lag the reading.</p>
+      </div>
+    </aside>
   </div>
 </main>
 
-<footer>Updates every 30 seconds · Data: ThingSpeak public channel 3629720</footer>
+<footer class="wrap">
+  <div class="foot">
+    <p>Updates every 30 seconds. Data from ThingSpeak public channel 3629720.</p>
+    <p><a href="https://github.com/TufayelAhmed-UoO/iot-station" target="_blank" rel="noopener">Source code on GitHub</a></p>
+    <p>University of Oulu, Internet of Things course project.</p>
+  </div>
+</footer>
 
 <script>
-  const CHANNEL_ID = "3629720";
-  const RESULTS = 60;
-  const REFRESH_MS = 30000;
-  const STATE_NAMES = ["OK", "WARNING", "ALARM", "FAULT"];
-  const STATE_COLORS = ["#2e9e5b", "#e0a100", "#d64545", "#7a4fc7"];
-  const FEED_URL = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=${RESULTS}`;
+(() => {
+  "use strict";
 
-  let rows = [];
+  const CHANNEL = 3629720;
+  const FEED_URL = `https://api.thingspeak.com/channels/${CHANNEL}/feeds.json?results=100`;
+  const REFRESH_MS = 30000;
+  const LIVE_LIMIT_S = 180;
+  const P0_KEY = "iotstation.seaLevelHpa";
+  const P0_DEFAULT = "1013.25";
+  const CHART_POINTS = 40;
+  const TABLE_ROWS = 10;
+  const RAIL_MIN = 5;
+  const RAIL_MAX = 35;
+
+  // State bands, shared by the scale, the chart shading and the threshold lines.
+  const ZONES = [
+    { lo: -Infinity, hi: 10, key: "alarm" },
+    { lo: 10, hi: 16, key: "warn" },
+    { lo: 16, hi: 25, key: "ok" },
+    { lo: 25, hi: 30, key: "warn" },
+    { lo: 30, hi: Infinity, key: "alarm" }
+  ];
+  const EDGES = [
+    { v: 10, key: "alarm" },
+    { v: 16, key: "warn" },
+    { v: 25, key: "warn" },
+    { v: 30, key: "alarm" }
+  ];
+
+  const STATES = {
+    0: { key: "ok", name: "OK", text: "Within the normal range, above 16 °C and below 25 °C." },
+    1: { key: "warn", name: "Warning", text: "Outside the normal range. The state clears only after the temperature moves 1 °C back inside it." },
+    2: { key: "alarm", name: "Alarm", text: "At an alarm limit: 10 °C or below, or 30 °C or above." },
+    3: { key: "fault", name: "Fault", text: "The sensor returned three invalid readings in a row." }
+  };
+
+  const ICON_PATHS = {
+    ok: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.6"/>',
+    warn: '<path d="M12 3.8 21.2 19.6H2.8Z"/><path d="M12 9.6v4.8"/><path d="M12 17.1h.01"/>',
+    alarm: '<path d="M8.4 3.5h7.2l4.9 4.9v7.2l-4.9 4.9H8.4l-4.9-4.9V8.4Z"/><path d="M12 8v5.4"/><path d="M12 16.4h.01"/>',
+    fault: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>'
+  };
+  const icon = key => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[key] || ""}</svg>`;
 
   const $ = id => document.getElementById(id);
+  const setText = (id, text) => { $(id).textContent = text; };
+  const fmt = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "–");
+  const stateOf = s => STATES[s] || STATES[3];
+  const isComplete = r => r.press !== null && r.avg !== null && r.state !== null;
+  const hm = d => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const hms = d => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const dateTime = d => d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-  // Formulas
-  function altitudeM(p, p0) { return 44330 * (1 - Math.pow(p / p0, 0.1903)); }
-  function airDensity(p, t) { return (p * 100) / (287.05 * (t + 273.15)); }
-  function soundSpeed(t) { return 331.3 + 0.606 * t; }
-  function show(x, d) { return Number.isFinite(x) ? x.toFixed(d) : "--"; }
+  const store = { rows: [], last: null, newest: null, error: null, loaded: false };
 
-  // Field mapping: field2 = pressure, field3 = average temperature,
-  // field4 = state (0 OK, 1 WARNING, 2 ALARM, 3 FAULT), field5 = sequence
-  function parseFeeds(data) {
-    return (data.feeds || [])
-      .map(f => ({
-        time: new Date(f.created_at),
-        temp: parseFloat(f.field3),
-        press: parseFloat(f.field2),
-        state: parseInt(f.field4, 10),
-        seq: parseInt(f.field5, 10)
-      }))
-      .filter(r => Number.isFinite(r.temp) && Number.isFinite(r.press));
+  const num = v => {
+    if (v === null || v === undefined || v === "") return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  };
+
+  // ThingSpeak JSON -> rows sorted oldest first. Missing fields stay null.
+  function parseFeeds(json) {
+    const feeds = json && Array.isArray(json.feeds) ? json.feeds : [];
+    const rows = [];
+    for (const f of feeds) {
+      const time = new Date(f.created_at);
+      if (Number.isNaN(time.getTime())) continue;
+      rows.push({ time, raw: num(f.field1), press: num(f.field2), avg: num(f.field3), state: num(f.field4), seq: num(f.field5) });
+    }
+    return rows.sort((a, b) => a.time - b.time);
+  }
+
+  // Barometric formula: height in metres from pressure p and sea-level reference p0.
+  const altitudeM = (pHpa, p0Hpa) =>
+    (Number.isFinite(pHpa) && Number.isFinite(p0Hpa) && p0Hpa > 0 ? 44330 * (1 - Math.pow(pHpa / p0Hpa, 0.1903)) : null);
+  // Dry-air density from the ideal gas law, kg/m3. pHpa in hPa, tC in °C.
+  const airDensity = (pHpa, tC) => (pHpa * 100) / (287.05 * (tC + 273.15));
+  // Speed of sound in dry air, m/s. tC in °C.
+  const speedOfSound = tC => 331.3 + 0.606 * tC;
+
+  function ago(date, now) {
+    const s = Math.max(0, Math.round((now - date.getTime()) / 1000));
+    if (s < 60) return s + " s ago";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    return Math.round(s / 3600) + " h ago";
+  }
+
+  // Round step (1, 2, 5 or 10 times a power of ten) for about `target` intervals across `span`.
+  function niceStep(span, target) {
+    const raw = span / target;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const f = raw / mag;
+    return (f <= 1.001 ? 1 : f <= 2.001 ? 2 : f <= 5.001 ? 5 : 10) * mag;
+  }
+
+  function chartScale(series, g) {
+    const vals = series.map(p => p.v);
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (hi - lo < 1) { lo -= 1; hi += 1; }
+    const step = niceStep(hi - lo, 4);
+    lo = Math.floor(lo / step) * step;
+    hi = Math.ceil(hi / step) * step;
+    const n = series.length;
+    const pw = g.W - g.L - g.R;
+    const ph = g.H - g.T - g.B;
+    return {
+      lo, hi, step,
+      x: i => g.L + (n > 1 ? i / (n - 1) : 0.5) * pw,
+      y: v => g.T + (1 - (v - lo) / (hi - lo)) * ph
+    };
+  }
+
+  function chartSvg(series, g, sc) {
+    const { W, H, L, R, T, B } = g;
+    const n = series.length;
+    const base = H - B;
+    const right = W - R;
+    const pts = series.map((p, i) => [sc.x(i), sc.y(p.v)]);
+    const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    const end = pts[n - 1];
+    const dec = sc.step >= 1 ? 0 : Math.ceil(-Math.log10(sc.step) - 1e-9);
+    const count = Math.round((sc.hi - sc.lo) / sc.step);
+
+    let bands = "";
+    for (const z of ZONES) {
+      const a = Math.max(z.lo, sc.lo);
+      const b = Math.min(z.hi, sc.hi);
+      if (b <= a) continue;
+      const y1 = sc.y(b);
+      const y2 = sc.y(a);
+      bands += `<rect class="band ${z.key}" x="${L}" y="${y1.toFixed(1)}" width="${(right - L).toFixed(1)}" height="${(y2 - y1).toFixed(1)}"/>`;
+    }
+
+    let grid = "";
+    for (let k = 0; k <= count; k++) {
+      const v = sc.lo + k * sc.step;
+      const y = sc.y(v).toFixed(1);
+      grid += `<line class="grid-line" x1="${L}" x2="${right}" y1="${y}" y2="${y}"/>` +
+              `<text class="ax" x="${L - 10}" y="${y}" text-anchor="end" dominant-baseline="middle">${v.toFixed(dec)}</text>`;
+    }
+    grid += `<text class="ax" x="${L - 10}" y="${T - 16}" text-anchor="end">°C</text>`;
+
+    let edges = "";
+    for (const e of EDGES) {
+      if (e.v < sc.lo || e.v > sc.hi) continue;
+      const y = sc.y(e.v).toFixed(1);
+      edges += `<line class="edge ${e.key}" x1="${L}" x2="${right}" y1="${y}" y2="${y}"/>`;
+    }
+
+    const mid = Math.floor((n - 1) / 2);
+    const xLabels =
+      `<text class="ax" x="${L}" y="${H - 8}">${hm(series[0].time)}</text>` +
+      (n >= 3 ? `<text class="ax" x="${sc.x(mid).toFixed(1)}" y="${H - 8}" text-anchor="middle">${hm(series[mid].time)}</text>` : "") +
+      `<text class="ax" x="${right}" y="${H - 8}" text-anchor="end">${hm(series[n - 1].time)}</text>`;
+
+    return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Line chart of average temperature for the last ${n} readings, with state limit shading">
+  ${bands}${grid}${edges}
+  <path class="series" d="${d}"/>
+  <circle class="last-dot" cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="4.5"/>
+  ${xLabels}
+  <line class="cross" x1="0" x2="0" y1="${T}" y2="${base}" visibility="hidden"/>
+  <circle class="hov" cx="0" cy="0" r="5" visibility="hidden"/>
+</svg>`;
+  }
+
+  function rowsHtml(rows) {
+    if (!rows.length) {
+      const msg = store.loaded
+        ? "No complete readings yet."
+        : store.error ? "No readings yet. ThingSpeak could not be reached." : "Loading readings…";
+      return `<tr><td colspan="5" class="muted">${msg}</td></tr>`;
+    }
+    return rows.map(r => {
+      const s = stateOf(r.state);
+      return `<tr><td>${hms(r.time)}</td><td class="r">${fmt(r.avg, 2)}</td><td class="r">${fmt(r.press, 1)}</td>` +
+        `<td class="tone-${s.key}"><span class="ic-sm">${icon(s.key)}</span>${s.name}</td>` +
+        `<td class="r hide-sm muted">${r.seq === null ? "–" : r.seq}</td></tr>`;
+    }).join("");
+  }
+
+  // Sea-level reference from the input box: accepts "1014.35" or "1014,35". Null if invalid.
+  function readP0() {
+    const v = Number(String($("p0").value).replace(",", ".").trim());
+    return Number.isFinite(v) && v >= 900 && v <= 1100 ? v : null;
+  }
+
+  const railPct = v => (Math.min(RAIL_MAX, Math.max(RAIL_MIN, v)) - RAIL_MIN) / (RAIL_MAX - RAIL_MIN) * 100;
+
+  function buildRail() {
+    $("rail").innerHTML = ZONES.map(z => {
+      const a = railPct(z.lo);
+      const b = railPct(z.hi);
+      return `<i class="seg ${z.key}" style="left:${a.toFixed(3)}%;width:calc(${(b - a).toFixed(3)}% - 2px)"></i>`;
+    }).join("");
+    $("ticks").innerHTML = EDGES.map(e => `<span style="left:${railPct(e.v).toFixed(3)}%">${e.v}</span>`).join("");
+  }
+
+  function paintRail(temp) {
+    const marker = $("marker");
+    marker.hidden = temp === null;
+    if (temp !== null) marker.style.left = railPct(temp).toFixed(3) + "%";
+  }
+
+  function paintHero() {
+    const hero = $("hero");
+    const r = store.last;
+    if (r) {
+      const s = stateOf(r.state);
+      hero.dataset.state = s.key;
+      $("stateIcon").innerHTML = icon(s.key);
+      setText("stateName", s.name);
+      setText("stateText", s.text);
+    } else {
+      hero.dataset.state = "";
+      $("stateIcon").innerHTML = "";
+      setText("stateName", store.loaded || store.error ? "No data" : "Loading");
+      setText("stateText", store.loaded
+        ? "No complete readings yet. Check that the Pico is running and sending data."
+        : store.error
+          ? "Could not reach ThingSpeak. Retrying every 30 seconds."
+          : "Reading the latest entries from ThingSpeak.");
+    }
+    setText("tAvg", r ? fmt(r.avg, 2) : "–");
+    paintRail(r ? r.avg : null);
+  }
+
+  function paintKpis() {
+    const r = store.last;
+    const p0 = readP0();
+    setText("pVal", r ? fmt(r.press, 1) : "–");
+    setText("altVal", r ? fmt(altitudeM(r.press, p0), 0) : "–");
+    setText("rhoVal", r ? fmt(airDensity(r.press, r.avg), 3) : "–");
+    setText("cVal", r ? fmt(speedOfSound(r.avg), 1) : "–");
+    $("p0Hint").classList.toggle("err", p0 === null);
+    setText("p0Hint", p0 === null
+      ? "Enter a value between 900 and 1100 hPa."
+      : "Used only for the altitude estimate. Enter the current value from a weather service.");
+  }
+
+  function paintLive(now) {
+    const r = store.last;
+    setText("lastEntry", r ? dateTime(r.time) : "–");
+    setText("lastAgo", r ? "(" + ago(r.time, now) + ")" : "");
+    const live = $("live");
+    if (!store.newest) {
+      live.className = "live";
+      setText("live", store.error ? "Offline" : store.loaded ? "No data yet" : "Connecting");
+      return;
+    }
+    const age = (now - store.newest.time.getTime()) / 1000;
+    const on = age <= LIVE_LIMIT_S;
+    live.className = on ? "live on" : "live";
+    setText("live", on ? "Live" : "No new data for " + Math.max(1, Math.round(age / 60)) + " min");
+  }
+
+  function paintChart(series) {
+    const box = $("chart");
+    setText("chartRange", series.length ? `Last ${series.length} readings` : "");
+    if (series.length < 2) {
+      setText("chartStats", "");
+      const msg = store.loaded
+        ? "Not enough complete readings for a chart yet."
+        : store.error ? "No chart yet. ThingSpeak could not be reached." : "Loading chart…";
+      box.innerHTML = `<p class="empty">${msg}</p>`;
+      return;
+    }
+    const vals = series.map(p => p.v);
+    const mn = Math.min(...vals);
+    const mx = Math.max(...vals);
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    setText("chartStats", `Min ${mn.toFixed(2)} °C, max ${mx.toFixed(2)} °C, mean ${mean.toFixed(2)} °C. Shading marks the state limits.`);
+
+    const W = Math.max(240, Math.round(box.clientWidth) || 720);
+    const g = { W, H: W < 520 ? 240 : 290, L: 44, R: 14, T: 30, B: 30 };
+    const sc = chartScale(series, g);
+    box.innerHTML = chartSvg(series, g, sc) + '<div class="tip" hidden></div>';
+
+    const svg = box.querySelector("svg");
+    const tip = box.querySelector(".tip");
+    const cross = svg.querySelector(".cross");
+    const dot = svg.querySelector(".hov");
+    const show = on => {
+      const v = on ? "visible" : "hidden";
+      cross.setAttribute("visibility", v);
+      dot.setAttribute("visibility", v);
+      tip.hidden = !on;
+    };
+    const track = e => {
+      const r = svg.getBoundingClientRect();
+      if (!r.width) return;
+      const fx = (e.clientX - r.left) * (g.W / r.width);
+      const i = Math.min(series.length - 1, Math.max(0, Math.round((fx - g.L) / (g.W - g.L - g.R) * (series.length - 1))));
+      const px = sc.x(i);
+      const py = sc.y(series[i].v);
+      cross.setAttribute("x1", px.toFixed(1));
+      cross.setAttribute("x2", px.toFixed(1));
+      dot.setAttribute("cx", px.toFixed(1));
+      dot.setAttribute("cy", py.toFixed(1));
+      tip.innerHTML = `<b>${fmt(series[i].v, 2)} °C</b>, ${stateOf(series[i].state).name}<br>${dateTime(series[i].time)}`;
+      const scale = r.width / g.W;
+      tip.style.left = Math.min(Math.max(px * scale, 90), r.width - 90) + "px";
+      tip.style.top = (py * scale) + "px";
+      show(true);
+    };
+    svg.addEventListener("pointermove", track);
+    svg.addEventListener("pointerdown", track);
+    svg.addEventListener("pointerleave", () => show(false));
+  }
+
+  function paintSeries() {
+    const complete = store.rows.filter(isComplete);
+    const series = complete.slice(-CHART_POINTS).map(r => ({ time: r.time, v: r.avg, state: r.state }));
+    paintChart(series);
+    $("rows").innerHTML = rowsHtml(complete.slice(-TABLE_ROWS).reverse());
+  }
+
+  function update() {
+    const complete = store.rows.filter(isComplete);
+    store.last = complete.length ? complete[complete.length - 1] : null;
+    store.newest = store.rows.length ? store.rows[store.rows.length - 1] : null;
+
+    const box = $("alert");
+    box.hidden = !store.error;
+    const tail = store.last ? " Showing the last values loaded." : "";
+    setText("alert", store.error ? `Could not load data from ThingSpeak (${store.error}).${tail} Retrying every 30 seconds.` : "");
+
+    paintHero();
+    paintKpis();
+    paintLive(Date.now());
+    paintSeries();
+  }
+
+  function applyFeed(json) {
+    store.rows = parseFeeds(json);
+    store.loaded = true;
+    store.error = null;
+    update();
   }
 
   async function load() {
     try {
       const res = await fetch(FEED_URL, { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      rows = parseFeeds(data);
-      if (rows.length === 0) throw new Error("no readings yet");
-      $("err").style.display = "none";
-      render();
-    } catch (e) {
-      $("err").textContent = "Could not load data (" + e.message + "). Make sure the channel is set to Public in ThingSpeak > Sharing.";
-      $("err").style.display = "block";
+      applyFeed(await res.json());
+    } catch (err) {
+      store.error = err instanceof TypeError ? "no connection" : (err && err.message) || "unknown error";
+      update();
     }
   }
 
-  function render() {
-    const last = rows[rows.length - 1];
-    const p0 = parseFloat($("p0").value) || 1013.25;
-
-    $("temp").textContent = show(last.temp, 2);
-    $("press").textContent = show(last.press, 1);
-    $("alt").textContent = show(altitudeM(last.press, p0), 0);
-    $("dens").textContent = show(airDensity(last.press, last.temp), 3);
-    $("snd").textContent = show(soundSpeed(last.temp), 1);
-    $("upd").textContent = last.time.toLocaleString();
-    $("n").textContent = rows.length;
-
-    const box = $("stateBox");
-    box.style.background = STATE_COLORS[last.state] || "#8a94a0";
-    box.textContent = "State: " + (STATE_NAMES[last.state] || "unknown");
-
-    drawChart();
-    drawTable();
+  function safeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function safeSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable: keep working */ }
   }
 
-  function drawChart() {
-    const W = 600, H = 180, pad = 28;
-    const temps = rows.map(r => r.temp);
-    let min = Math.min(...temps), max = Math.max(...temps);
-    if (max - min < 0.5) { min -= 0.25; max += 0.25; }
-    const n = rows.length;
-    const pts = rows.map((r, i) => {
-      const x = n === 1 ? pad : pad + i * (W - 2 * pad) / (n - 1);
-      const y = H - pad - (r.temp - min) * (H - 2 * pad) / (max - min);
-      return x.toFixed(1) + "," + y.toFixed(1);
-    }).join(" ");
-    $("chart").innerHTML =
-      `<line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#ccd3db"/>` +
-      `<text x="4" y="${pad}" font-size="13" fill="#6b7785">${max.toFixed(2)} °C</text>` +
-      `<text x="4" y="${H - pad}" font-size="13" fill="#6b7785">${min.toFixed(2)} °C</text>` +
-      `<polyline points="${pts}" fill="none" stroke="#2b7bb9" stroke-width="2.5"/>`;
+  function init() {
+    buildRail();
+    document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = icon(el.dataset.icon); });
+
+    const input = $("p0");
+    input.value = safeGet(P0_KEY) || P0_DEFAULT;
+    input.addEventListener("input", () => {
+      if (readP0() !== null) safeSet(P0_KEY, input.value.trim());
+      paintKpis();
+    });
+
+    // Redraw the chart at its real width, so axis labels keep their size on phones.
+    if ("ResizeObserver" in window) {
+      let w = 0;
+      new ResizeObserver(() => {
+        const cw = Math.round($("chart").clientWidth);
+        if (cw && cw !== w) { w = cw; paintSeries(); }
+      }).observe($("chart"));
+    }
+
+    setInterval(() => paintLive(Date.now()), 1000);
+    load();
+    setInterval(load, REFRESH_MS);
   }
 
-  function drawTable() {
-    $("rows").innerHTML = rows.slice(-10).reverse().map(r =>
-      `<tr>` +
-      `<td>${r.time.toLocaleTimeString()}</td>` +
-      `<td>${r.temp.toFixed(2)}</td>` +
-      `<td>${r.press.toFixed(1)}</td>` +
-      `<td>${STATE_NAMES[r.state] || "-"}</td>` +
-      `<td>${Number.isFinite(r.seq) ? r.seq : "-"}</td>` +
-      `</tr>`
-    ).join("");
-  }
+  // Helpers exposed for tests in the browser console.
+  window.IoTStation = {
+    parseFeeds, altitudeM, airDensity, speedOfSound, niceStep, chartScale, chartSvg,
+    rowsHtml, isComplete, ago, fmt, showFeed: applyFeed
+  };
 
-  $("p0").addEventListener("change", () => { if (rows.length) render(); });
-
-  load();
-  setInterval(load, REFRESH_MS);
+  init();
+})();
 </script>
 </body>
 </html>
